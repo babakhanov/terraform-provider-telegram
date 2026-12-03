@@ -13,11 +13,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"golang.org/x/term"
 
 	"github.com/babakhanov/terraform-provider-telegram/internal/tgclient"
@@ -198,9 +200,32 @@ func login(ctx context.Context, apiID, apiHash, file, phone string) error {
 			return err
 		}
 		if !st.Authorized {
+			if phone == "" {
+				// Asked once here, so a restarted flow does not ask again.
+				if phone, err = (prompter{}).Phone(ctx); err != nil {
+					return err
+				}
+			}
 			flow := auth.NewFlow(prompter{phone: phone}, auth.SendCodeOptions{})
-			if err := c.Auth().IfNecessary(ctx, flow); err != nil {
-				return fmt.Errorf("sign-in failed: %w", err)
+			// AUTH_RESTART is Telegram asking for the same request again (an
+			// internal error on its side); it usually passes on the next try.
+			for attempt := 1; ; attempt++ {
+				err = c.Auth().IfNecessary(ctx, flow)
+				if err == nil {
+					break
+				}
+				if !tgerr.Is(err, "AUTH_RESTART") || attempt == 5 {
+					if tgerr.Is(err, "AUTH_RESTART") {
+						return fmt.Errorf("sign-in failed: Telegram keeps answering AUTH_RESTART (its own internal error). Wait a few minutes and run `telegram-auth login` again: %w", err)
+					}
+					return fmt.Errorf("sign-in failed: %w", err)
+				}
+				fmt.Fprintf(os.Stderr, "Telegram asked to restart the sign-in (AUTH_RESTART); trying again (%d/4)…\n", attempt)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Duration(attempt) * 2 * time.Second):
+				}
 			}
 			if st, err = c.Auth().Status(ctx); err != nil {
 				return err
