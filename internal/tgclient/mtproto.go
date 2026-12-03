@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/gotd/contrib/middleware/floodwait"
 	"github.com/gotd/contrib/middleware/ratelimit"
 	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"golang.org/x/time/rate"
@@ -692,7 +694,12 @@ func (m *MTProto) GetGroup(ctx context.Context, groupID int64) (Group, error) {
 	if !ch.Megagroup {
 		return Group{}, fmt.Errorf("%q (%d) is a broadcast channel; this provider manages supergroups", ch.Title, ch.ID)
 	}
+	var photoID int64
+	if p, ok := ch.Photo.(*tg.ChatPhoto); ok {
+		photoID = p.PhotoID
+	}
 	return Group{
+		PhotoID:          photoID,
 		ID:               ch.ID,
 		Title:            ch.Title,
 		Description:      full.About,
@@ -796,6 +803,29 @@ func (m *MTProto) UpdateGroup(ctx context.Context, groupID int64, u GroupUpdate)
 			return err
 		}
 	}
+	return nil
+}
+
+func (m *MTProto) SetGroupPhoto(ctx context.Context, groupID int64, image []byte) error {
+	api, err := m.raw(ctx)
+	if err != nil {
+		return err
+	}
+	in, err := m.channel(ctx, groupID)
+	if err != nil {
+		return err
+	}
+	file, err := uploader.NewUploader(api).FromBytes(ctx, "photo.jpg", image)
+	if err != nil {
+		return op("uploading the group photo", err)
+	}
+	photo := &tg.InputChatUploadedPhoto{}
+	photo.SetFile(file)
+	res, err := api.ChannelsEditPhoto(ctx, &tg.ChannelsEditPhotoRequest{Channel: in, Photo: photo})
+	if err != nil {
+		return op("setting the group photo", err)
+	}
+	m.rememberChats(chatsOf(res))
 	return nil
 }
 
@@ -974,6 +1004,25 @@ func (m *MTProto) UpdateTopic(ctx context.Context, groupID int64, topicID int, u
 			return err
 		}
 	}
+	// Telegram can answer a read that follows an edit at once with the topic
+	// as it was. Wait until the edit shows, so the caller reads what it wrote.
+	applied := func(t Topic) bool {
+		return (u.Title == nil || t.Title == *u.Title) &&
+			(u.IconEmojiID == nil || t.IconEmojiID == *u.IconEmojiID) &&
+			(u.Hidden == nil || t.Hidden == *u.Hidden) &&
+			(u.Closed == nil || t.Closed == *u.Closed)
+	}
+	for wait := 500 * time.Millisecond; wait <= 4*time.Second; wait *= 2 {
+		t, err := m.GetTopic(ctx, groupID, topicID)
+		if err != nil || applied(t) {
+			return nil // a failing read is the caller's to report
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
 	return nil
 }
 
@@ -1068,6 +1117,67 @@ func (m *MTProto) GetMember(ctx context.Context, groupID, userID int64) (Member,
 		return Member{}, fmt.Errorf("%w: user %d left the group", ErrNotFound, userID)
 	}
 	return mem, nil
+}
+
+func (m *MTProto) ListMembers(ctx context.Context, groupID int64) ([]GroupMember, error) {
+	api, err := m.raw(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in, err := m.channel(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	status := map[int64]string{}
+	users := map[int64]User{}
+	for offset := 0; offset < 10000; {
+		res, err := api.ChannelsGetParticipants(ctx, &tg.ChannelsGetParticipantsRequest{
+			Channel: in, Filter: &tg.ChannelParticipantsSearch{}, Offset: offset, Limit: 200,
+		})
+		if err != nil {
+			return nil, op("listing the group's members", gone(err, "CHANNEL_PRIVATE", "CHANNEL_INVALID"))
+		}
+		page, ok := res.(*tg.ChannelsChannelParticipants)
+		if !ok || len(page.Participants) == 0 {
+			break
+		}
+		m.rememberUsers(page.Users)
+		for _, u := range page.Users {
+			if user, ok := u.(*tg.User); ok {
+				users[user.ID] = userFrom(user)
+			}
+		}
+		for _, p := range page.Participants {
+			switch v := p.(type) {
+			case *tg.ChannelParticipant:
+				status[v.UserID] = StatusMember
+			case *tg.ChannelParticipantSelf:
+				status[v.UserID] = StatusMember
+			case *tg.ChannelParticipantCreator:
+				status[v.UserID] = StatusCreator
+			case *tg.ChannelParticipantAdmin:
+				status[v.UserID] = StatusAdmin
+			case *tg.ChannelParticipantBanned:
+				if peer, ok := v.Peer.(*tg.PeerUser); ok && !v.Left && !v.BannedRights.ViewMessages {
+					status[peer.UserID] = StatusRestricted
+				}
+			}
+		}
+		offset += len(page.Participants)
+		if offset >= page.Count {
+			break
+		}
+	}
+	out := make([]GroupMember, 0, len(status))
+	for id, s := range status {
+		u, ok := users[id]
+		if !ok {
+			u = User{ID: id}
+		}
+		out = append(out, GroupMember{User: u, Status: s})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].User.ID < out[j].User.ID })
+	return out, nil
 }
 
 func (m *MTProto) AddMember(ctx context.Context, groupID, userID int64) error {

@@ -32,6 +32,7 @@ type fakeUser struct {
 type fakeGroup struct {
 	Group
 	nextMsg  int
+	photo    []byte
 	topics   map[int]*Topic
 	members  map[int64]*Member
 	banned   map[int64]bool
@@ -159,6 +160,55 @@ func (f *Fake) GetGroup(_ context.Context, id int64) (Group, error) {
 	}
 	g.MemberCount = len(g.members)
 	return g.Group, nil
+}
+
+// SetGroupPhoto gives the group a new photo id, as Telegram does on every
+// upload, and keeps the bytes for the tests to look at.
+func (f *Fake) SetGroupPhoto(_ context.Context, id int64, image []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("SetGroupPhoto")
+	g, err := f.group(id)
+	if err != nil {
+		return err
+	}
+	if len(image) == 0 {
+		return errors.New("setting the group photo: the image is empty (PHOTO_INVALID)")
+	}
+	f.nextID++
+	g.PhotoID = f.nextID
+	g.photo = append([]byte(nil), image...)
+	return nil
+}
+
+// Photo returns the bytes last uploaded as the group's photo.
+func (f *Fake) Photo(groupID int64) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if g, ok := f.groups[groupID]; ok {
+		return g.photo
+	}
+	return nil
+}
+
+func (f *Fake) ListMembers(_ context.Context, groupID int64) ([]GroupMember, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("ListMembers")
+	g, err := f.group(groupID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GroupMember, 0, len(g.members))
+	for id, m := range g.members {
+		u := User{ID: id}
+		if known, ok := f.users[id]; ok {
+			u = known.User
+		}
+		out = append(out, GroupMember{User: u, Status: m.Status})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].User.ID < out[j].User.ID })
+	return out, nil
 }
 
 func (f *Fake) FindGroups(_ context.Context, title string) ([]Group, error) {

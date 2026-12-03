@@ -3,6 +3,9 @@ resource "telegram_group" "workspace" {
   description = "Internal. Rules are pinned in General."
   forum       = true
 
+  # A square JPEG or PNG, 640×640 or larger; uploaded again when the file changes.
+  photo = "${path.module}/workspace.jpg"
+
   # Members talk; only administrators shape the group.
   permissions = {
     change_info   = false

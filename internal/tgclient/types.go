@@ -63,6 +63,9 @@ type Group struct {
 	ProtectedContent bool // forwarding and saving are disabled
 	Permissions      Permissions
 	MemberCount      int
+	// PhotoID is Telegram's id of the current group photo; 0 = none. It
+	// changes whenever anybody changes the photo.
+	PhotoID int64
 }
 
 // GroupUpdate lists the fields to change; nil = leave as is.
@@ -131,6 +134,12 @@ type AdminRights struct {
 	Anonymous      bool
 }
 
+// GroupMember is one entry of a group's member list.
+type GroupMember struct {
+	User   User
+	Status string
+}
+
 // Member is a user's membership of a group.
 type Member struct {
 	UserID int64
@@ -187,6 +196,8 @@ type Backend interface {
 	FindGroups(ctx context.Context, title string) ([]Group, error)
 	UpdateGroup(ctx context.Context, groupID int64, u GroupUpdate) error
 	DeleteGroup(ctx context.Context, groupID int64) error
+	// SetGroupPhoto uploads image (JPEG or PNG) as the group's photo.
+	SetGroupPhoto(ctx context.Context, groupID int64, image []byte) error
 
 	CreateTopic(ctx context.Context, groupID int64, title string, iconColor int, iconEmojiID int64) (Topic, error)
 	GetTopic(ctx context.Context, groupID int64, topicID int) (Topic, error)
@@ -196,6 +207,8 @@ type Backend interface {
 
 	AddMember(ctx context.Context, groupID, userID int64) error
 	GetMember(ctx context.Context, groupID, userID int64) (Member, error)
+	// ListMembers returns everyone in the group, bots included.
+	ListMembers(ctx context.Context, groupID int64) ([]GroupMember, error)
 	RemoveMember(ctx context.Context, groupID, userID int64, ban bool) error
 	SetAdmin(ctx context.Context, groupID, userID int64, rights AdminRights, rank string) error
 	RemoveAdmin(ctx context.Context, groupID, userID int64) error

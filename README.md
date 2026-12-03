@@ -34,7 +34,7 @@ cannot create a group, and cannot list the topics or members of one.
 
 | Resource | |
 |---|---|
-| [`telegram_group`](docs/resources/group.md) | A private supergroup: title, description, forum mode, member permissions, slow mode, history visibility, content protection. |
+| [`telegram_group`](docs/resources/group.md) | A private supergroup: title, description, photo, forum mode, member permissions, slow mode, history visibility, content protection. |
 | [`telegram_topic`](docs/resources/topic.md) | A forum topic: create, rename, close / reopen, icon; adopts the built-in General topic. |
 | [`telegram_member`](docs/resources/member.md) | One user's membership: add, remove, optionally ban on removal. |
 | [`telegram_admin`](docs/resources/admin.md) | One administrator's rights and custom title. This is also how a bot joins. |
@@ -45,6 +45,7 @@ cannot create a group, and cannot list the topics or members of one.
 |---|---|
 | [`telegram_group`](docs/data-sources/group.md) | An existing group by id or exact title. |
 | [`telegram_topic`](docs/data-sources/topic.md) / [`telegram_topics`](docs/data-sources/topics.md) | One topic by title / every topic of a group. |
+| [`telegram_group_members`](docs/data-sources/group_members.md) | Who is in a group right now, to compare with what the configuration declares. |
 | [`telegram_user`](docs/data-sources/user.md) | A user or bot by username → the id the resources take. |
 
 Every resource can be imported, so a group that already exists is adopted
@@ -114,7 +115,7 @@ Until the provider is listed in a registry, install a release into the local
 plugin mirror, which both Terraform and OpenTofu read:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/babakhanov/terraform-provider-telegram/main/scripts/install.sh | bash -s -- 0.1.0
+curl -fsSL https://raw.githubusercontent.com/babakhanov/terraform-provider-telegram/main/scripts/install.sh | bash -s -- 0.2.0
 terraform init
 ```
 

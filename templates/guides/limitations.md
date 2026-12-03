@@ -19,7 +19,10 @@ for something Telegram did not do.
 * **Deleting a group deletes its history for everyone and cannot be undone.**
   `deletion_protection` is `true` by default; also use `prevent_destroy`.
 * *History for new members* cannot be changed while the group is a forum.
-* Not managed: photo, public username, reactions, auto-delete timer, linked
+* The *photo* is uploaded from a file. Telegram does not say what the picture
+  is, only that it changed: a photo changed by hand is replaced by the file at
+  the next apply; a group whose `photo` is unset keeps whatever it has.
+* Not managed: public username, reactions, auto-delete timer, linked
   channel, join requests for public groups, transfer of ownership.
 * An account can create only a limited number of groups per day and be in
   about 500 groups and channels in total.

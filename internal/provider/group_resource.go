@@ -1,8 +1,12 @@
 package provider
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -32,6 +36,7 @@ var (
 	_ resource.ResourceWithConfigure      = (*groupResource)(nil)
 	_ resource.ResourceWithImportState    = (*groupResource)(nil)
 	_ resource.ResourceWithValidateConfig = (*groupResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*groupResource)(nil)
 )
 
 type groupResource struct{ backend tgclient.Backend }
@@ -49,6 +54,30 @@ type groupModel struct {
 	ProtectedContent   types.Bool   `tfsdk:"protected_content"`
 	Permissions        types.Object `tfsdk:"permissions"`
 	DeletionProtection types.Bool   `tfsdk:"deletion_protection"`
+	Photo              types.String `tfsdk:"photo"`
+	PhotoSHA256        types.String `tfsdk:"photo_sha256"`
+	PhotoID            types.Int64  `tfsdk:"photo_id"`
+}
+
+// maxPhotoBytes is far above any sensible group photo and well below what
+// Telegram accepts for one.
+const maxPhotoBytes = 5 << 20
+
+// readPhoto returns the image file and its SHA-256.
+func readPhoto(file string) ([]byte, string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, "", err
+	}
+	switch {
+	case len(data) > maxPhotoBytes:
+		return nil, "", fmt.Errorf("%s is %d bytes; a group photo of more than %d MB is refused", file, len(data), maxPhotoBytes>>20)
+	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}), bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+	default:
+		return nil, "", fmt.Errorf("%s is neither a JPEG nor a PNG image", file)
+	}
+	sum := sha256.Sum256(data)
+	return data, hex.EncodeToString(sum[:]), nil
 }
 
 type permissionsModel struct {
@@ -115,7 +144,7 @@ func (r *groupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 		MarkdownDescription: "A private Telegram **supergroup**, optionally with topics (forum mode).\n\n" +
 			"The account the provider runs as creates the group and is its owner. " +
 			"Destroying the resource deletes the group **and its whole history for every member**; that is refused while `deletion_protection` is `true` (the default).\n\n" +
-			"Not managed: the group photo, a public username, reactions, auto-delete timers, linked channels and join-to-send / join-request switches (those apply to public or linked groups only).",
+			"Not managed: a public username, reactions, auto-delete timers, linked channels and join-to-send / join-request switches (those apply to public or linked groups only).",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.Int64Attribute{
 				Computed:            true,
@@ -170,6 +199,21 @@ func (r *groupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 					"manage_topics": permissionAttr("Create topics (forum groups)."),
 				},
 			},
+			"photo": schema.StringAttribute{
+				Optional: true,
+				MarkdownDescription: "Path to the group's photo: a JPEG or PNG file, square, 640×640 or larger (Telegram crops it to a circle). " +
+					"The file is uploaded when its contents change, and again when somebody changes the photo in Telegram. " +
+					"Left unset, the photo is not managed; removing the attribute keeps the photo the group has.",
+				Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
+			},
+			"photo_sha256": schema.StringAttribute{
+				Computed:            true,
+				MarkdownDescription: "SHA-256 of the file last uploaded from `photo`; empty when the photo is not managed or was changed outside Terraform.",
+			},
+			"photo_id": schema.Int64Attribute{
+				Computed:            true,
+				MarkdownDescription: "Telegram's id of the group's current photo; `0` when it has none.",
+			},
 			"deletion_protection": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(true),
 				MarkdownDescription: "While `true`, `terraform destroy` (or removing the resource) fails instead of deleting the group. Set it to `false` and apply before destroying.",
@@ -201,11 +245,76 @@ func (r *groupResource) ValidateConfig(ctx context.Context, req resource.Validat
 	}
 }
 
-func (r *groupResource) model(g tgclient.Group, deletionProtection types.Bool) groupModel {
+// ModifyPlan decides whether the photo has to be uploaded: when the file's
+// contents differ from what was uploaded last (Read clears that record when
+// the photo was changed in Telegram).
+func (r *groupResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return // destroy
+	}
+	var plan groupModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	var state *groupModel
+	if !req.State.Raw.IsNull() {
+		state = &groupModel{}
+		resp.Diagnostics.Append(req.State.Get(ctx, state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+	sha, id := types.StringValue(""), types.Int64Unknown()
+	if state != nil && !state.PhotoID.IsNull() {
+		id = state.PhotoID
+	}
+	switch {
+	case plan.Photo.IsUnknown():
+		sha, id = types.StringUnknown(), types.Int64Unknown()
+	case !plan.Photo.IsNull():
+		_, sum, err := readPhoto(plan.Photo.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("photo"), "Could not read the group photo", err.Error())
+			return
+		}
+		sha = types.StringValue(sum)
+		if state == nil || state.PhotoSHA256.ValueString() != sum {
+			id = types.Int64Unknown()
+		}
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("photo_sha256"), sha)...)
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("photo_id"), id)...)
+}
+
+// uploadPhoto sends the planned photo file. It reads the file again and
+// refuses one that changed since the plan, so what is applied is what was
+// reviewed.
+func (r *groupResource) uploadPhoto(ctx context.Context, groupID int64, plan groupModel) error {
+	data, sum, err := readPhoto(plan.Photo.ValueString())
+	if err != nil {
+		return err
+	}
+	if want := plan.PhotoSHA256.ValueString(); !plan.PhotoSHA256.IsUnknown() && want != sum {
+		return fmt.Errorf("%s changed after the plan was made (planned %s, now %s): plan again", plan.Photo.ValueString(), want[:12], sum[:12])
+	}
+	return r.backend.SetGroupPhoto(ctx, groupID, data)
+}
+
+// model builds the state. photo carries the photo attributes to keep: the
+// path and the hash of what was uploaded last.
+func (r *groupResource) model(g tgclient.Group, deletionProtection types.Bool, photo groupModel) groupModel {
 	if deletionProtection.IsNull() || deletionProtection.IsUnknown() {
 		deletionProtection = types.BoolValue(true)
 	}
+	sha := photo.PhotoSHA256
+	if photo.Photo.IsNull() || sha.IsNull() || sha.IsUnknown() {
+		sha = types.StringValue("")
+	}
 	return groupModel{
+		Photo:              photo.Photo,
+		PhotoSHA256:        sha,
+		PhotoID:            types.Int64Value(g.PhotoID),
 		ID:                 types.Int64Value(g.ID),
 		ChatID:             types.Int64Value(tgclient.ChatID(g.ID)),
 		Title:              types.StringValue(g.Title),
@@ -281,12 +390,18 @@ func (r *groupResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if !plan.Photo.IsNull() {
+		if err := r.uploadPhoto(ctx, g.ID, plan); err != nil {
+			rollback("Could not set the group photo", err)
+			return
+		}
+	}
 	g, err = r.backend.GetGroup(ctx, g.ID)
 	if err != nil {
 		rollback("Could not read the new group back", err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, r.model(g, plan.DeletionProtection))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, r.model(g, plan.DeletionProtection, plan))...)
 }
 
 func (r *groupResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -306,7 +421,12 @@ func (r *groupResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		addError(&resp.Diagnostics, "Could not read the group", err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, r.model(g, state.DeletionProtection))...)
+	if !state.PhotoID.IsNull() && state.PhotoID.ValueInt64() != g.PhotoID {
+		// Somebody changed or removed the photo: forget what was uploaded, so
+		// that the next plan puts the configured file back.
+		state.PhotoSHA256 = types.StringValue("")
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, r.model(g, state.DeletionProtection, state))...)
 }
 
 func (r *groupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -331,9 +451,17 @@ func (r *groupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 			addError(&resp.Diagnostics, "Could not update the group", err)
 			// Some of the changes may have been applied: record what is true now.
 			if g, readErr := r.backend.GetGroup(ctx, id); readErr == nil {
-				resp.Diagnostics.Append(resp.State.Set(ctx, r.model(g, state.DeletionProtection))...)
+				resp.Diagnostics.Append(resp.State.Set(ctx, r.model(g, state.DeletionProtection, state))...)
 			}
 			return
+		}
+	}
+	photo := plan
+	if !plan.Photo.IsNull() && plan.PhotoSHA256.ValueString() != state.PhotoSHA256.ValueString() {
+		if err := r.uploadPhoto(ctx, id, plan); err != nil {
+			addError(&resp.Diagnostics, "Could not set the group photo", err)
+			// The other changes were applied; the photo is as it was.
+			photo = state
 		}
 	}
 	g, err := r.backend.GetGroup(ctx, id)
@@ -341,7 +469,7 @@ func (r *groupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		addError(&resp.Diagnostics, "Could not read the group", err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, r.model(g, plan.DeletionProtection))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, r.model(g, plan.DeletionProtection, photo))...)
 }
 
 func (r *groupResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

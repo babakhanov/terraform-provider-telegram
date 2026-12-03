@@ -321,3 +321,73 @@ func (d *userDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 		ID: types.Int64Value(u.ID), Username: username, Phone: cfg.Phone, Bot: types.BoolValue(u.Bot),
 	})...)
 }
+
+// ---- telegram_group_members ------------------------------------------------
+
+type groupMembersDataSource struct{ backend tgclient.Backend }
+
+func newGroupMembersDataSource() datasource.DataSource { return &groupMembersDataSource{} }
+
+type groupMembersDataModel struct {
+	GroupID types.Int64 `tfsdk:"group_id"`
+	Members types.List  `tfsdk:"members"`
+}
+
+var groupMemberAttrTypes = map[string]attr.Type{
+	"user_id": types.Int64Type, "username": types.StringType, "bot": types.BoolType, "status": types.StringType,
+}
+
+func (d *groupMembersDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_group_members"
+}
+
+func (d *groupMembersDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Everyone who is in a supergroup right now, bots included — to compare with the members the configuration declares, " +
+			"for example in a `check` that reports people who joined through an invite link.\n\n" +
+			"The account must be allowed to see the member list (an administrator always is). " +
+			"Names and other profile data are deliberately not exposed, to keep personal data out of state; " +
+			"a member without a username has an empty `username`.",
+		Attributes: map[string]schema.Attribute{
+			"group_id": schema.Int64Attribute{Required: true, MarkdownDescription: "The group: `telegram_group.<name>.id`, or a Bot API chat id (`-100…`)."},
+			"members": schema.ListNestedAttribute{
+				Computed:            true,
+				MarkdownDescription: "The members, ordered by user id.",
+				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+					"user_id":  schema.Int64Attribute{Computed: true, MarkdownDescription: "The user's Telegram id."},
+					"username": schema.StringAttribute{Computed: true, MarkdownDescription: "Username without `@`; empty when the user has none."},
+					"bot":      schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the account is a bot."},
+					"status":   schema.StringAttribute{Computed: true, MarkdownDescription: "`creator`, `administrator`, `member` or `restricted`."},
+				}},
+			},
+		},
+	}
+}
+
+func (d *groupMembersDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	d.backend = backendFrom(req.ProviderData, &resp.Diagnostics)
+}
+
+func (d *groupMembersDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var cfg groupMembersDataModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	members, err := d.backend.ListMembers(ctx, cfg.GroupID.ValueInt64())
+	if err != nil {
+		addError(&resp.Diagnostics, "Could not list the group's members", err)
+		return
+	}
+	objType := types.ObjectType{AttrTypes: groupMemberAttrTypes}
+	values := make([]attr.Value, 0, len(members))
+	for _, m := range members {
+		values = append(values, types.ObjectValueMust(groupMemberAttrTypes, map[string]attr.Value{
+			"user_id": types.Int64Value(m.User.ID), "username": types.StringValue(m.User.Username),
+			"bot": types.BoolValue(m.User.Bot), "status": types.StringValue(m.Status),
+		}))
+	}
+	list, diags := types.ListValue(objType, values)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, groupMembersDataModel{GroupID: cfg.GroupID, Members: list})...)
+}

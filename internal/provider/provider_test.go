@@ -1,8 +1,14 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -728,5 +734,145 @@ data "telegram_group" "missing" {
 				ExpectError: regexp.MustCompile(`No such group`),
 			},
 		},
+	})
+}
+
+// writeTestPhoto writes a square, single-colour PNG and returns its path.
+func writeTestPhoto(t *testing.T, size int, c color.RGBA) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "photo.png")
+	fillTestPhoto(t, file, size, c)
+	return filepath.ToSlash(file)
+}
+
+func fillTestPhoto(t *testing.T, file string, size int, c color.RGBA) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, c.B, c.A
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGroupPhoto(t *testing.T) {
+	f := newFake()
+	photo := writeTestPhoto(t, 64, color.RGBA{R: 200, A: 255})
+	notAnImage := filepath.ToSlash(filepath.Join(t.TempDir(), "photo.txt"))
+	if err := os.WriteFile(notAnImage, []byte("not an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := func(photo string) string {
+		line := ""
+		if photo != "" {
+			line = fmt.Sprintf("photo = %q", photo)
+		}
+		return fmt.Sprintf(`
+resource "telegram_group" "g" {
+  title               = "Acme"
+  deletion_protection = false
+  %s
+}`, line)
+	}
+	uploads := func(want int) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if got := f.Calls["SetGroupPhoto"]; got != want {
+				return fmt.Errorf("photo uploaded %d times, want %d", got, want)
+			}
+			return nil
+		}
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(f),
+		Steps: []resource.TestStep{
+			{Config: config(notAnImage), ExpectError: regexp.MustCompile(`neither a JPEG nor a PNG`)},
+			{
+				Config: config(photo),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestMatchResourceAttr("telegram_group.g", "photo_sha256", regexp.MustCompile(`^[0-9a-f]{64}$`)),
+					resource.TestMatchResourceAttr("telegram_group.g", "photo_id", regexp.MustCompile(`^[1-9]\d*$`)),
+					uploads(1),
+					func(*terraform.State) error {
+						want, _ := os.ReadFile(photo)
+						if !bytes.Equal(f.Photo(onlyGroup(t, f)), want) {
+							return fmt.Errorf("the uploaded photo is not the file")
+						}
+						return nil
+					},
+				),
+			},
+			// Same file: nothing to do, and nothing uploaded.
+			{Config: config(photo), PlanOnly: true},
+			// An imported group has a photo but no record of the file: the hash is empty.
+			{ResourceName: "telegram_group.g", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"deletion_protection", "photo", "photo_sha256"}},
+			// The file's contents change → uploaded again.
+			{
+				PreConfig: func() { fillTestPhoto(t, photo, 64, color.RGBA{B: 200, A: 255}) },
+				Config:    config(photo),
+				Check:     uploads(2),
+			},
+			// Drift: somebody changes the photo in Telegram → the file is put back.
+			{
+				PreConfig: func() { _ = f.SetGroupPhoto(context.Background(), onlyGroup(t, f), []byte("someone else's")) },
+				Config:    config(photo),
+				Check:     uploads(4),
+			},
+			{Config: config(photo), PlanOnly: true},
+			// Not managed any more: the photo stays.
+			{
+				Config: config(""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("telegram_group.g", "photo_sha256", ""),
+					resource.TestMatchResourceAttr("telegram_group.g", "photo_id", regexp.MustCompile(`^[1-9]\d*$`)),
+					uploads(4),
+				),
+			},
+			{Config: config(""), PlanOnly: true},
+		},
+	})
+}
+
+func TestGroupMembersDataSource(t *testing.T) {
+	f := newFake()
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(f),
+		Steps: []resource.TestStep{{
+			Config: groupBasic + `
+data "telegram_user" "alice" { username = "alice" }
+data "telegram_user" "bot" { username = "deploy_bot" }
+
+resource "telegram_member" "alice" {
+  group_id = telegram_group.g.id
+  user_id  = data.telegram_user.alice.id
+}
+
+resource "telegram_admin" "bot" {
+  group_id = telegram_group.g.id
+  user_id  = data.telegram_user.bot.id
+}
+
+data "telegram_group_members" "all" {
+  group_id   = telegram_group.g.id
+  depends_on = [telegram_member.alice, telegram_admin.bot]
+}
+
+output "people" {
+  value = join(",", sort([for m in data.telegram_group_members.all.members : m.username if !m.bot]))
+}`,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("data.telegram_group_members.all", "members.#", "3"),
+				resource.TestCheckResourceAttr("data.telegram_group_members.all", "members.0.status", "creator"),
+				resource.TestCheckResourceAttr("data.telegram_group_members.all", "members.1.username", "alice"),
+				resource.TestCheckResourceAttr("data.telegram_group_members.all", "members.1.status", "member"),
+				resource.TestCheckResourceAttr("data.telegram_group_members.all", "members.2.bot", "true"),
+				resource.TestCheckResourceAttr("data.telegram_group_members.all", "members.2.status", "administrator"),
+				resource.TestCheckOutput("people", "alice,owner"),
+			),
+		}},
 	})
 }

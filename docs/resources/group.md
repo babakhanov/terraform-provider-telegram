@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   A private Telegram supergroup, optionally with topics (forum mode).
   The account the provider runs as creates the group and is its owner. Destroying the resource deletes the group and its whole history for every member; that is refused while deletion_protection is true (the default).
-  Not managed: the group photo, a public username, reactions, auto-delete timers, linked channels and join-to-send / join-request switches (those apply to public or linked groups only).
+  Not managed: a public username, reactions, auto-delete timers, linked channels and join-to-send / join-request switches (those apply to public or linked groups only).
 ---
 
 # telegram_group (Resource)
@@ -14,7 +14,7 @@ A private Telegram **supergroup**, optionally with topics (forum mode).
 
 The account the provider runs as creates the group and is its owner. Destroying the resource deletes the group **and its whole history for every member**; that is refused while `deletion_protection` is `true` (the default).
 
-Not managed: the group photo, a public username, reactions, auto-delete timers, linked channels and join-to-send / join-request switches (those apply to public or linked groups only).
+Not managed: a public username, reactions, auto-delete timers, linked channels and join-to-send / join-request switches (those apply to public or linked groups only).
 
 ## Example Usage
 
@@ -23,6 +23,9 @@ resource "telegram_group" "workspace" {
   title       = "Acme Workspace"
   description = "Internal. Rules are pinned in General."
   forum       = true
+
+  # A square JPEG or PNG, 640×640 or larger; uploaded again when the file changes.
+  photo = "${path.module}/workspace.jpg"
 
   # Members talk; only administrators shape the group.
   permissions = {
@@ -56,6 +59,7 @@ output "workspace_chat_id" {
 - `forum` (Boolean) Topics (forum mode). Switching it off on a group that has topics merges their messages into one chat.
 - `history_visible_to_new_members` (Boolean) Whether people who join can read what was written before. Telegram does not allow changing this while the group is a forum (`FORUM_ENABLED`); leave it unset there.
 - `permissions` (Attributes) What ordinary members may do (the group's default rights). A right left out keeps whatever the group has. Telegram has no per-topic rights: these apply to the whole group. (see [below for nested schema](#nestedatt--permissions))
+- `photo` (String) Path to the group's photo: a JPEG or PNG file, square, 640×640 or larger (Telegram crops it to a circle). The file is uploaded when its contents change, and again when somebody changes the photo in Telegram. Left unset, the photo is not managed; removing the attribute keeps the photo the group has.
 - `protected_content` (Boolean) Restrict saving content: no forwarding, copying or saving of messages.
 - `slow_mode_seconds` (Number) Minimum time between two messages of one member: `0` (off), `10`, `30`, `60`, `300`, `900` or `3600`.
 
@@ -63,6 +67,8 @@ output "workspace_chat_id" {
 
 - `chat_id` (Number) The same group as the Bot API knows it: `-100<id>`. This is the `chat_id` bots send to.
 - `id` (Number) The supergroup's MTProto channel id. Use it as `group_id` in the other resources.
+- `photo_id` (Number) Telegram's id of the group's current photo; `0` when it has none.
+- `photo_sha256` (String) SHA-256 of the file last uploaded from `photo`; empty when the photo is not managed or was changed outside Terraform.
 
 <a id="nestedatt--permissions"></a>
 ### Nested Schema for `permissions`

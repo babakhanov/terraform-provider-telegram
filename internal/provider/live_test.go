@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"regexp"
 	"testing"
@@ -29,6 +30,7 @@ func TestLive(t *testing.T) {
 	live := map[string]func() (tfprotov6.ProviderServer, error){
 		"telegram": providerserver.NewProtocol6WithError(New("test")()),
 	}
+	photo := writeTestPhoto(t, 640, color.RGBA{R: 0x1d, G: 0x4e, B: 0xd8, A: 0xff})
 	base := func(title, description string, closed bool, text string) string {
 		return fmt.Sprintf(`
 resource "telegram_group" "g" {
@@ -36,6 +38,7 @@ resource "telegram_group" "g" {
   description         = %q
   forum               = true
   deletion_protection = false
+  photo               = "`+photo+`"
   permissions = {
     manage_topics = false
     pin_messages  = false
@@ -77,6 +80,10 @@ data "telegram_group" "by_title" {
   title      = telegram_group.g.title
   depends_on = [telegram_group.g]
 }
+
+data "telegram_group_members" "all" {
+  group_id = telegram_group.g.id
+}
 `, title, description, closed, text)
 	}
 	steps := []resource.TestStep{
@@ -92,12 +99,15 @@ data "telegram_group" "by_title" {
 				resource.TestCheckResourceAttrPair("data.telegram_group.by_title", "id", "telegram_group.g", "id"),
 				resource.TestMatchResourceAttr("telegram_invite_link.l", "link", regexp.MustCompile(`^https://t\.me/`)),
 				resource.TestCheckResourceAttr("telegram_pinned_message.rules", "pinned", "true"),
+				resource.TestMatchResourceAttr("telegram_group.g", "photo_id", regexp.MustCompile(`^[1-9]\d*$`)),
+				resource.TestCheckResourceAttr("data.telegram_group_members.all", "members.#", "1"),
+				resource.TestCheckResourceAttr("data.telegram_group_members.all", "members.0.status", "creator"),
 			),
 		},
 		// What Telegram reports must equal what was configured: no diff.
 		{Config: base(title, "created by the provider's live test", false, "rules v1"), PlanOnly: true},
 		// An imported group is protected until the configuration says otherwise.
-		{ResourceName: "telegram_group.g", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"deletion_protection"}},
+		{ResourceName: "telegram_group.g", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"deletion_protection", "photo", "photo_sha256"}},
 		{ResourceName: "telegram_topic.eng", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"delete_history_on_destroy"}},
 		{ResourceName: "telegram_pinned_message.rules", ImportState: true, ImportStateVerify: true},
 		{
