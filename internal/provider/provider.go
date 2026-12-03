@@ -162,7 +162,7 @@ func (p *telegramProvider) Resources(context.Context) []func() resource.Resource
 
 func (p *telegramProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		newGroupDataSource, newGroupMembersDataSource, newTopicDataSource, newTopicsDataSource, newUserDataSource,
+		newGroupDataSource, newGroupMembersDataSource, newTopicDataSource, newTopicsDataSource, newTopicIconsDataSource, newUserDataSource,
 	}
 }
 

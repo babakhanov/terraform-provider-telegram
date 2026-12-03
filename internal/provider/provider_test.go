@@ -876,3 +876,25 @@ output "people" {
 		}},
 	})
 }
+
+func TestTopicIconsDataSource(t *testing.T) {
+	f := newFake()
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(f),
+		Steps: []resource.TestStep{{
+			Config: groupBasic + `
+data "telegram_topic_icons" "all" {}
+
+resource "telegram_topic" "launch" {
+  group_id      = telegram_group.g.id
+  title         = "Launches"
+  icon_emoji_id = data.telegram_topic_icons.all.icons["🚀"]
+}`,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("data.telegram_topic_icons.all", "icons.%", "2"),
+				// Two pictograms stand for 🚀: the first one is the entry.
+				resource.TestCheckResourceAttr("telegram_topic.launch", "icon_emoji_id", "5000000000000000001"),
+			),
+		}},
+	})
+}

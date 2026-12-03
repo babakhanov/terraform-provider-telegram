@@ -45,6 +45,7 @@ cannot create a group, and cannot list the topics or members of one.
 |---|---|
 | [`telegram_group`](docs/data-sources/group.md) | An existing group by id or exact title. |
 | [`telegram_topic`](docs/data-sources/topic.md) / [`telegram_topics`](docs/data-sources/topics.md) | One topic by title / every topic of a group. |
+| [`telegram_topic_icons`](docs/data-sources/topic_icons.md) | The emoji usable as topic icons → the id `icon_emoji_id` takes. |
 | [`telegram_group_members`](docs/data-sources/group_members.md) | Who is in a group right now, to compare with what the configuration declares. |
 | [`telegram_user`](docs/data-sources/user.md) | A user or bot by username → the id the resources take. |
 
@@ -115,7 +116,7 @@ Until the provider is listed in a registry, install a release into the local
 plugin mirror, which both Terraform and OpenTofu read:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/babakhanov/terraform-provider-telegram/main/scripts/install.sh | bash -s -- 0.2.0
+curl -fsSL https://raw.githubusercontent.com/babakhanov/terraform-provider-telegram/main/scripts/install.sh | bash -s -- 0.3.0
 terraform init
 ```
 

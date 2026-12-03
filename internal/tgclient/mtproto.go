@@ -965,6 +965,34 @@ func (m *MTProto) ListTopics(ctx context.Context, groupID int64) ([]Topic, error
 	return out, nil
 }
 
+func (m *MTProto) TopicIcons(ctx context.Context) ([]TopicIcon, error) {
+	api, err := m.raw(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res, err := api.MessagesGetStickerSet(ctx, &tg.MessagesGetStickerSetRequest{Stickerset: &tg.InputStickerSetEmojiDefaultTopicIcons{}})
+	if err != nil {
+		return nil, op("reading the default topic icons", err)
+	}
+	set, ok := res.(*tg.MessagesStickerSet)
+	if !ok {
+		return nil, errors.New("reading the default topic icons: Telegram returned no set")
+	}
+	var out []TopicIcon
+	for _, d := range set.Documents {
+		doc, ok := d.(*tg.Document)
+		if !ok {
+			continue
+		}
+		for _, a := range doc.Attributes {
+			if ce, ok := a.(*tg.DocumentAttributeCustomEmoji); ok && ce.Alt != "" {
+				out = append(out, TopicIcon{ID: doc.ID, Emoji: ce.Alt})
+			}
+		}
+	}
+	return out, nil
+}
+
 func (m *MTProto) UpdateTopic(ctx context.Context, groupID int64, topicID int, u TopicUpdate) error {
 	api, err := m.raw(ctx)
 	if err != nil {

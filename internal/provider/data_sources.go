@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -390,4 +391,56 @@ func (d *groupMembersDataSource) Read(ctx context.Context, req datasource.ReadRe
 	list, diags := types.ListValue(objType, values)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, groupMembersDataModel{GroupID: cfg.GroupID, Members: list})...)
+}
+
+// ---- telegram_topic_icons --------------------------------------------------
+
+type topicIconsDataSource struct{ backend tgclient.Backend }
+
+func newTopicIconsDataSource() datasource.DataSource { return &topicIconsDataSource{} }
+
+type topicIconsDataModel struct {
+	Icons types.Map `tfsdk:"icons"`
+}
+
+func (d *topicIconsDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_topic_icons"
+}
+
+func (d *topicIconsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "The emoji Telegram offers as topic icons to every account, as a map from the emoji to the id `telegram_topic.icon_emoji_id` takes: " +
+			"`icon_emoji_id = data.telegram_topic_icons.all.icons[\"🚀\"]`.\n\n" +
+			"The set is Telegram's and it is small (a few dozen pictograms); an emoji that is not in it has no entry. Other custom emoji work as topic icons only for Telegram Premium accounts.",
+		Attributes: map[string]schema.Attribute{
+			"icons": schema.MapAttribute{
+				Computed: true, ElementType: types.Int64Type,
+				MarkdownDescription: "Emoji → custom emoji id. Keys carry no variation selector (U+FE0F): look an emoji up with `replace(emoji, \"\\ufe0f\", \"\")`. Where the set has several pictograms for one emoji, the first is listed.",
+			},
+		},
+	}
+}
+
+func (d *topicIconsDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	d.backend = backendFrom(req.ProviderData, &resp.Diagnostics)
+}
+
+func (d *topicIconsDataSource) Read(ctx context.Context, _ datasource.ReadRequest, resp *datasource.ReadResponse) {
+	icons, err := d.backend.TopicIcons(ctx)
+	if err != nil {
+		addError(&resp.Diagnostics, "Could not read the topic icons", err)
+		return
+	}
+	values := map[string]attr.Value{}
+	for _, i := range icons {
+		// "⚡" and "⚡️" are one emoji with and without the invisible
+		// variation selector: keys never carry it.
+		key := strings.ReplaceAll(i.Emoji, "\ufe0f", "")
+		if _, ok := values[key]; !ok {
+			values[key] = types.Int64Value(i.ID)
+		}
+	}
+	m, diags := types.MapValue(types.Int64Type, values)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, topicIconsDataModel{Icons: m})...)
 }

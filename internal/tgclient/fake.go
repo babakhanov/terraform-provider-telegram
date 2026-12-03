@@ -338,6 +338,14 @@ func (f *Fake) ListTopics(_ context.Context, groupID int64) ([]Topic, error) {
 	return out, nil
 }
 
+// TopicIcons returns a small fixed set, shaped like Telegram's.
+func (f *Fake) TopicIcons(context.Context) ([]TopicIcon, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.call("TopicIcons")
+	return []TopicIcon{{ID: 5000000000000000001, Emoji: "🚀"}, {ID: 5000000000000000002, Emoji: "📣"}, {ID: 5000000000000000003, Emoji: "🚀"}}, nil
+}
+
 func (f *Fake) UpdateTopic(_ context.Context, groupID int64, topicID int, u TopicUpdate) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -89,6 +89,13 @@ type Topic struct {
 	Hidden      bool // General topic only
 }
 
+// TopicIcon is one of the emoji Telegram offers as a topic icon to every
+// account (other custom emoji need Telegram Premium).
+type TopicIcon struct {
+	ID    int64  // what icon_emoji_id takes
+	Emoji string // the emoji it stands for, e.g. "🚀"
+}
+
 // TopicUpdate lists the fields to change; nil = leave as is.
 type TopicUpdate struct {
 	Title       *string
@@ -202,6 +209,8 @@ type Backend interface {
 	CreateTopic(ctx context.Context, groupID int64, title string, iconColor int, iconEmojiID int64) (Topic, error)
 	GetTopic(ctx context.Context, groupID int64, topicID int) (Topic, error)
 	ListTopics(ctx context.Context, groupID int64) ([]Topic, error)
+	// TopicIcons returns Telegram's default set of topic icons.
+	TopicIcons(ctx context.Context) ([]TopicIcon, error)
 	UpdateTopic(ctx context.Context, groupID int64, topicID int, u TopicUpdate) error
 	DeleteTopic(ctx context.Context, groupID int64, topicID int) error
 
