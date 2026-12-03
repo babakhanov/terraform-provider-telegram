@@ -96,7 +96,8 @@ data "telegram_group" "by_title" {
 		},
 		// What Telegram reports must equal what was configured: no diff.
 		{Config: base(title, "created by the provider's live test", false, "rules v1"), PlanOnly: true},
-		{ResourceName: "telegram_group.g", ImportState: true, ImportStateVerify: true},
+		// An imported group is protected until the configuration says otherwise.
+		{ResourceName: "telegram_group.g", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"deletion_protection"}},
 		{ResourceName: "telegram_topic.eng", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"delete_history_on_destroy"}},
 		{ResourceName: "telegram_pinned_message.rules", ImportState: true, ImportStateVerify: true},
 		{
