@@ -45,6 +45,12 @@ for something Telegram did not do.
 * An account can only address users it has seen: look users up by username
   with `telegram_user`. Usernames can be released and taken by someone else —
   the numeric id identifies the account.
+* What a lookup learns (the user's *access hash*, valid for this account
+  only, not a credential) is kept in `terraform-provider-telegram/peers.json`
+  in the user's cache directory, mode `0600`, because Terraform plans and
+  applies in separate processes. A saved plan applied on **another machine**
+  than the one that planned it cannot address users the plan looked up: plan
+  and apply in the same job. Deleting the file is harmless.
 * A member who leaves is planned to be added again. If that is not wanted,
   remove them from the configuration.
 * The provider's own account, and the group's creator, cannot be removed.

@@ -30,6 +30,10 @@ type Options struct {
 	MaxFloodWait time.Duration
 	// RequestInterval is the minimum spacing between requests. Zero = 250ms.
 	RequestInterval time.Duration
+	// PeerCacheFile remembers the users this account has looked up, so that a
+	// later process can address them by id (see peercache.go). Empty = the
+	// default location; "-" = no cache.
+	PeerCacheFile string
 }
 
 // MTProto talks to Telegram as a user account. The connection is opened on
@@ -49,6 +53,7 @@ type MTProto struct {
 	channels map[int64]*tg.Channel
 	users    map[int64]int64 // user id → access hash
 	scanned  bool
+	peers    *peerCache
 }
 
 var _ Backend = (*MTProto)(nil)
@@ -104,8 +109,9 @@ func (m *MTProto) start(ctx context.Context) error {
 			if !status.Authorized || status.User == nil {
 				return ErrUnauthorized
 			}
-			m.rememberUsers([]tg.UserClass{status.User})
 			m.self = userFrom(status.User)
+			m.loadPeers()
+			m.rememberUsers([]tg.UserClass{status.User})
 			ready <- nil
 			<-ctx.Done()
 			return nil
@@ -256,9 +262,31 @@ func (m *MTProto) rememberChats(chats []tg.ChatClass) {
 func (m *MTProto) rememberUsers(users []tg.UserClass) {
 	m.cache.Lock()
 	defer m.cache.Unlock()
+	changed := false
 	for _, u := range users {
 		if user, ok := u.(*tg.User); ok && !user.Min && user.AccessHash != 0 {
-			m.users[user.ID] = user.AccessHash
+			if m.users[user.ID] != user.AccessHash {
+				m.users[user.ID] = user.AccessHash
+				changed = true
+			}
+		}
+	}
+	if changed && m.peers != nil {
+		m.peers.save(m.self.ID, m.users)
+	}
+}
+
+// loadPeers brings back the users earlier processes of this account saw.
+func (m *MTProto) loadPeers() {
+	if m.opts.PeerCacheFile == "-" || m.self.ID == 0 {
+		return
+	}
+	m.cache.Lock()
+	defer m.cache.Unlock()
+	m.peers = &peerCache{path: m.opts.PeerCacheFile}
+	for id, hash := range m.peers.load(m.self.ID) {
+		if _, ok := m.users[id]; !ok {
+			m.users[id] = hash
 		}
 	}
 }
@@ -553,7 +581,7 @@ func (m *MTProto) inputUser(ctx context.Context, api *tg.Client, group *tg.Input
 			return in, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: user %d — Telegram only lets an account address users it has seen. Look the user up by username with the telegram_user data source in the same configuration", errUnknownUser, userID)
+	return nil, fmt.Errorf("%w: user %d — Telegram only lets an account address users it has seen. Look the user up by username with the telegram_user data source in the same configuration, and plan on the machine that applies (the lookup is remembered in the peer cache: see the limitations guide)", errUnknownUser, userID)
 }
 
 // ---- groups ----------------------------------------------------------------

@@ -157,3 +157,30 @@ func TestDialogsPaging(t *testing.T) {
 		t.Error("no progress was not detected")
 	}
 }
+
+func TestPeerCacheRoundTrip(t *testing.T) {
+	c := &peerCache{path: filepath.Join(t.TempDir(), "sub", "peers.json")}
+	if got := c.load(1); len(got) != 0 {
+		t.Fatalf("a missing file must load as empty, got %v", got)
+	}
+	c.save(1, map[int64]int64{10: 111, 11: -222})
+	c.save(2, map[int64]int64{10: 999})
+	c.save(1, map[int64]int64{12: 333})
+	got := c.load(1)
+	if len(got) != 3 || got[10] != 111 || got[11] != -222 || got[12] != 333 {
+		t.Fatalf("account 1: %v", got)
+	}
+	if got := c.load(2); len(got) != 1 || got[10] != 999 {
+		t.Fatalf("hashes are per account: %v", got)
+	}
+	info, err := os.Stat(c.path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the cache must be 0600: %v %v", info, err)
+	}
+	if err := os.WriteFile(c.path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.load(1); len(got) != 0 {
+		t.Fatalf("a broken file must load as empty, got %v", got)
+	}
+}
