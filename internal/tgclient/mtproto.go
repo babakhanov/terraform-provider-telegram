@@ -1040,7 +1040,7 @@ func (m *MTProto) UpdateTopic(ctx context.Context, groupID int64, topicID int, u
 			(u.Hidden == nil || t.Hidden == *u.Hidden) &&
 			(u.Closed == nil || t.Closed == *u.Closed)
 	}
-	for wait := 500 * time.Millisecond; wait <= 4*time.Second; wait *= 2 {
+	for wait := 500 * time.Millisecond; wait <= 16*time.Second; wait *= 2 { // up to about half a minute
 		t, err := m.GetTopic(ctx, groupID, topicID)
 		if err != nil || applied(t) {
 			return nil // a failing read is the caller's to report
