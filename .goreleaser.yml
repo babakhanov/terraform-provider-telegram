@@ -1,0 +1,64 @@
+# Release build: the provider (zip per platform, the layout the Terraform and
+# OpenTofu registries expect) and the telegram-auth sign-in utility (tar.gz).
+version: 2
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: provider
+    env: [CGO_ENABLED=0]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    binary: "{{ .ProjectName }}_v{{ .Version }}"
+  - id: telegram-auth
+    main: ./cmd/telegram-auth
+    env: [CGO_ENABLED=0]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    binary: telegram-auth
+
+archives:
+  - id: provider
+    ids: [provider]
+    formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+  - id: telegram-auth
+    ids: [telegram-auth]
+    formats: [tar.gz]
+    name_template: "telegram-auth_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_SHA256SUMS"
+  algorithm: sha256
+  extra_files:
+    - glob: terraform-registry-manifest.json
+      name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
+
+# Skipped with --skip=sign when no GPG key is configured (release workflow).
+# The registries require the signature; a GitHub-only release does not.
+signs:
+  - artifacts: checksum
+    args:
+      - "--batch"
+      - "--local-user"
+      - "{{ .Env.GPG_FINGERPRINT }}"
+      - "--output"
+      - "${signature}"
+      - "--detach-sign"
+      - "${artifact}"
+
+release:
+  extra_files:
+    - glob: terraform-registry-manifest.json
+      name_template: "{{ .ProjectName }}_{{ .Version }}_manifest.json"
+
+changelog:
+  use: github-native

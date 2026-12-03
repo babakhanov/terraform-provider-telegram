@@ -1,0 +1,32 @@
+---
+page_title: "Telegram Provider"
+description: |-
+  Manage Telegram supergroups, forum topics, members, administrators, invite links and pinned messages as code.
+---
+
+# Telegram Provider
+
+{{ .Description | trimspace }}
+
+Works with Terraform (1.0 and later) and OpenTofu (plugin protocol version 6).
+
+## Example
+
+{{ tffile "examples/provider/provider.tf" }}
+
+## Getting started
+
+1. Create API credentials for the account that will own the groups — once, at
+   <https://my.telegram.org> → *API development tools*. See
+   [Authentication](guides/authentication.md).
+2. Sign in once: `telegram-auth login`. It asks for the phone number, the
+   login code and — if set — the two-step verification password, and saves a
+   session file.
+3. `terraform init && terraform plan`. No prompts from here on.
+
+Read [What Telegram allows](guides/limitations.md) before designing a
+workspace: several things people expect (per-topic access, adding anyone
+without their consent, undoing a deletion) are not possible on Telegram, and
+the provider reports them instead of pretending.
+
+{{ .SchemaMarkdown | trimspace }}

@@ -1,0 +1,67 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, lint, unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: go mod download
+      - run: make lint
+      - run: go build ./...
+      - run: go test ./... -count=1
+      - name: Generated documentation is up to date
+        run: |
+          make docs
+          git diff --exit-code -- docs || { echo "::error::docs/ is stale: run 'make docs' and commit"; exit 1; }
+      - name: Release configuration is valid
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: check
+
+  acceptance:
+    name: Lifecycle (${{ matrix.tool }} ${{ matrix.version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tool: terraform, version: "1.9.*" }
+          - { tool: terraform, version: "latest" }
+          - { tool: opentofu, version: "latest" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - if: matrix.tool == 'terraform'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ matrix.version }}
+          terraform_wrapper: false
+      - if: matrix.tool == 'opentofu'
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ matrix.version }}
+          tofu_wrapper: false
+      # The whole plan/apply/import/destroy lifecycle against the in-memory
+      # fake backend: no Telegram account, no secrets.
+      - if: matrix.tool == 'terraform'
+        run: TF_ACC=1 go test ./... -count=1
+      - if: matrix.tool == 'opentofu'
+        run: TF_ACC=1 TF_ACC_TERRAFORM_PATH="$(command -v tofu)" TF_ACC_PROVIDER_NAMESPACE=hashicorp TF_ACC_PROVIDER_HOST=registry.opentofu.org go test ./... -count=1

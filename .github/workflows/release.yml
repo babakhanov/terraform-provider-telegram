@@ -1,0 +1,49 @@
+name: Release
+
+# A tag vX.Y.Z builds the provider for macOS and Linux (amd64, arm64) and
+# publishes a GitHub release. With the repository secrets GPG_PRIVATE_KEY and
+# GPG_PASSPHRASE the checksums are signed, which is what the Terraform and
+# OpenTofu registries need; without them the release is unsigned and usable
+# through a local mirror (scripts/install.sh).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Tests
+        run: TF_ACC=1 go test ./... -count=1
+      - name: Signing key configured?
+        id: key
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [ -n "$GPG_PRIVATE_KEY" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            echo "::warning::no GPG_PRIVATE_KEY secret: the release will be unsigned and cannot be published to a registry"; fi
+      - if: steps.key.outputs.present == 'true'
+        id: gpg
+        uses: crazy-max/ghaction-import-gpg@v6
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean ${{ steps.key.outputs.present != 'true' && '--skip=sign' || '' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}

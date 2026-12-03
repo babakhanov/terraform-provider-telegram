@@ -1,0 +1,26 @@
+# build output
+/terraform-provider-telegram
+/telegram-auth
+/dist/
+
+# Telegram sessions and credentials — never commit these
+session.json
+*.session
+*.session.json
+.env
+.env.*
+!.env.example
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.tfvars
+!example.tfvars
+.terraformrc
+terraform.rc
+
+.DS_Store
