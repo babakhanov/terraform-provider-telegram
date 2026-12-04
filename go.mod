@@ -4,12 +4,12 @@ go 1.27.4
 
 require (
 	github.com/gotd/contrib v0.26.0
-	github.com/gotd/td v0.167.1
+	github.com/gotd/td v0.168.0
 	github.com/hashicorp/terraform-plugin-framework v1.19.0
 	github.com/hashicorp/terraform-plugin-framework-validators v0.19.0
 	github.com/hashicorp/terraform-plugin-go v0.31.0
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
-	golang.org/x/term v0.45.0
+	golang.org/x/term v0.48.0
 	golang.org/x/time v0.16.0
 )
 
